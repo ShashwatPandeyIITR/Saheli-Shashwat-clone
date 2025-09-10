@@ -1,0 +1,129 @@
+# main.py
+
+# __import__('pysqlite3')
+# import sys
+# sys.modules['sqlite3'] = sys.modules.pop('pysqlite3')
+
+import streamlit as st
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_chroma import Chroma
+from english_app import run_english_app
+from tamil_app import run_tamil_app
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# --- Global Constants ---
+PERSIST_DIRECTORY = "../chroma_db"
+
+# --- Page Configuration ---
+st.set_page_config(
+    page_title="SAHELI AI Decision Support",
+    page_icon="🩺",
+    layout="centered"
+)
+
+# --- Caching for RAG Components ---
+@st.cache_resource
+def load_rag_components():
+    """Loads and caches the embedding model and the vector store.
+    This function is called only once at the start of the app.
+    """
+    try:
+        model_name = 'pritamdeka/BioBERT-mnli-snli-scinli-scitail-mednli-stsb'
+        model_kwargs = {'device': 'cpu'}
+        encode_kwargs = {'normalize_embeddings': False}
+        hf_embedder = HuggingFaceEmbeddings(
+            model_name=model_name,
+            model_kwargs=model_kwargs,
+            encode_kwargs=encode_kwargs
+        )
+        vector_store = Chroma(
+            persist_directory=PERSIST_DIRECTORY,
+            embedding_function=hf_embedder,
+            collection_name="example_collection"
+        )
+        return vector_store
+    except Exception as e:
+        st.error(f"Fatal Error: Could not load RAG components. Please ensure the '{PERSIST_DIRECTORY}' folder with ChromaDB data exists. Error: {e}")
+        return None
+
+# --- Main App Router ---
+# Inject custom CSS for colorful buttons
+st.markdown("""
+<style>
+    /* Target all buttons, including form submit buttons */
+    .stButton > button, .stFormSubmitButton button {
+        color: white;
+        background: linear-gradient(90deg, #6a11cb, #2575fc);
+        border: none;
+        padding: 10px 24px;
+        text-align: center;
+        text-decoration: none;
+        display: inline-block;
+        font-size: 16px;
+        margin: 4px 2px;
+        cursor: pointer;
+        border-radius: 12px;
+        box-shadow: 0 4px 8px 0 rgba(0,0,0,0.2);
+        transition: 0.3s;
+    }
+    
+    /* Apply hover effect to both regular and form submit buttons */
+    .stButton > button:hover, .stFormSubmitButton button:hover {
+        opacity: 0.6;
+        color: white;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# Get bearer token from Streamlit secrets
+# bearer_token = st.secrets.get("BEARER_TOKEN")
+bearer_token = os.getenv("BEARER_TOKEN")
+
+# Initialize session state for language selection
+if 'language' not in st.session_state:
+    st.session_state.language = None
+
+# Show language selection screen if no language is chosen
+if st.session_state.language is None:
+    st.title("Welcome / வணக்கம்")
+    st.header("Please Select Your Language / உங்கள் மொழியைத் தேர்ந்தெடுக்கவும்")
+    
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("English"):
+            st.session_state.language = 'en'
+            st.session_state.step = 'initial_info'
+            st.session_state.patient_data = {}
+            st.session_state.messages = []
+            st.session_state.audio_player = None
+            st.rerun()
+    with col2:
+        if st.button("தமிழ் (Tamil)"):
+            st.session_state.language = 'ta'
+            st.session_state.step = 'initial_info'
+            st.session_state.patient_data = {}
+            st.session_state.messages = []
+            st.session_state.audio_player = None
+            st.rerun()
+else:
+    # Load RAG components once and pass them to the app
+    vector_store = load_rag_components()
+    
+    # Run the selected app logic
+    if not bearer_token:
+        st.error("BEARER_TOKEN not found in Streamlit secrets. Please configure it for deployment.")
+    elif vector_store is None:
+        st.error("Application cannot start because the AI components failed to load.")
+    else:
+        if st.session_state.language == 'en':
+            run_english_app(bearer_token, vector_store)
+        elif st.session_state.language == 'ta':
+            run_tamil_app(bearer_token, vector_store)
+
+
+# --- Footer ---
+st.markdown("---")
+st.write("Powered by OLA Krutrim")
